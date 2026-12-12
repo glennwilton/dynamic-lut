@@ -21,8 +21,22 @@ article strong{font-size:inherit;color:var(--fg)}
 <main class="wrap"><article class="prose">
 <div class="mono">A worked example / 8-bit input</div>
 <h1>Where does 173 land?</h1>
-<p>Imagine a row of paint swatches. Some are close together, others far apart. I want the colour at 173. Which two swatches do I need, and how much of each? Now ask that question a million times.</p>
-<p>Here’s the whole address calculation for one axis. A stride is the distance in memory between consecutive samples on that axis. In the colour strip it’s one.</p>
+<p>A pixel arrives. Its red channel is <strong>173</strong>. My table holds colours at a handful of positions along that channel, and the gaps between them vary. Before I can mix a colour, I need three answers.</p>
+<ol>
+<li><strong>Where in memory are the two samples?</strong> I need the offset of the lower sample and a way to reach its neighbour.</li>
+<li><strong>How far apart are they on the input scale?</strong> Two samples sitting next to each other in memory might be 4, 8, 16 or 32 codes apart.</li>
+<li><strong>How far through that gap is 173?</strong> I need the distance from the lower sample divided by the width of the gap. That fraction tells me how much of the upper colour to mix in.</li>
+</ol>
+<p>With arbitrary spacing I could search a list of positions, find the pair, subtract the lower position from 173 and divide by the gap. Now do that for every channel of every pixel.</p>
+<h2>What do I actually have to store?</h2>
+<p>On this grid, 173 falls between 160 and 176. Those positions are <strong>16 codes apart</strong>, yet their colours sit in memory at <strong>samples 13 and 14</strong>. That difference between the two kinds of distance is the first saving.</p>
+<p>The memory step is fixed for the whole axis. It’s called the <strong>stride</strong>, and here it’s one sample. Store the first offset and add the stride to get the second.</p>
+<p>That leaves the gap and the fraction. If I make each gap a power of two and align it to its own width, something lovely happens. <strong>The pixel is already carrying part of the answer.</strong> Its low bits tell me how far it is from the start of the gap. I just need to know how many bits to keep.</p>
+<pre><code>One 32-bit word per virtual slot
+<span class="a">29 bits · lower offset</span>   <span class="b">3 bits · span</span>
+<span class="a">00000000000000000000000001101</span> <span class="b">011</span></code></pre>
+<p>Those last three bits do two jobs. They give me the mask that picks the distance out of the input byte, and the shift that scales it into a mixing weight. For 173, that gives <strong>13 out of 16</strong>, or <strong>208 out of 256</strong>.</p>
+<p>Here’s the whole lookup for one axis. Let’s unpack it a line at a time.</p>
 <pre><code>const word = table[x &gt;&gt;&gt; 2]
 const a = word &gt;&gt;&gt; 3, b = a + stride
 const mask = ((word &amp; 7) &lt;&lt; 2) | 3
