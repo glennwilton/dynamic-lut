@@ -76,3 +76,6 @@ details a{display:inline-block;margin-top:8px}
 canvas{width:100%;display:block;aspect-ratio:1;cursor:grab;touch-action:none}
 @media(max-width:880px){.work{grid-template-columns:1fr}.intro{align-items:start;flex-direction:column}.bar{flex-wrap:wrap;height:auto;padding-top:14px}nav{order:3;width:100%;justify-content:space-between;gap:5px}nav a{line-height:40px}.wrap{max-width:680px}.intro{margin:20px 0}.panel{padding:18px}}
 @media(max-width:540px){.rail>.row:first-child{flex-wrap:wrap;gap:8px}.rail .row{gap:7px}.rail button,.rail select{padding:7px 9px}.panel{padding:14px}h2{font-size:16px}.equations>div{padding-left:7px}code{font-size:12px}#word{letter-spacing:0}.mono{font-size:12px}.equations strong{font-size:12px}#hint{font-size:11px}.swatches label{font-size:13px}.intro p{font-size:15px}#diagram{margin:6px 0}.actions{gap:8px}}
+
+@media(max-width:440px){nav a{font-size:13px;white-space:nowrap}}
+@media(max-width:375px){nav{display:grid;grid-template-columns:1fr 1fr;text-align:center}}
