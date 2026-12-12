@@ -21,17 +21,45 @@ article strong{font-size:inherit;color:var(--fg)}
 <main class="wrap"><article class="prose">
 <div class="mono">A worked example / 8-bit input</div>
 <h1>Where does 173 land?</h1>
-<p>A pixel arrives. Its red channel is <strong>173</strong>. My table holds colours at a handful of positions along that channel, and the gaps between them vary. Before I can mix a colour, I need three answers.</p>
-<ol>
-<li><strong>Where in memory are the two samples?</strong> I need the offset of the lower sample and a way to reach its neighbour.</li>
-<li><strong>How far apart are they on the input scale?</strong> Two samples sitting next to each other in memory might be 4, 8, 16 or 32 codes apart.</li>
-<li><strong>How far through that gap is 173?</strong> I need the distance from the lower sample divided by the width of the gap. That fraction tells me how much of the upper colour to mix in.</li>
-</ol>
-<p>With arbitrary spacing I could search a list of positions, find the pair, subtract the lower position from 173 and divide by the gap. Now do that for every channel of every pixel.</p>
+<p>The question that started this experiment was much smaller. Could I replace a multiply in my colour engine with a table of precomputed memory offsets? A 16-bit offset was too small for the grids I had in mind. A 32-bit word left a few bits spare. What could I do with them?</p>
+<p>I wanted to put extra samples where a colour transform bends sharply. The tricky part was finding them again, millions of times a second.</p>
+<h2>What a regular grid gives you for free</h2>
+<p>Take one pixel. Its red channel is <strong>173</strong>. On a uniform grid with a sample every 16 codes, one byte gives me both the interval and the fraction.</p>
+<pre><code>173 = <span class="a">1010</span><span class="b">1101</span>
+      <span class="a">1010</span>      interval 10
+          <span class="b">1101</span>  13 steps into it</code></pre>
+<p>Interval 10 runs from 160 to 176. I’m 13/16 of the way across. All I did was split the byte in two.</p>
+<h2>What an irregular grid takes away</h2>
+<p>Here are the sample positions in the explorer’s opening grid. Find the two that surround 173.</p>
+<pre><code>  0   32   64   80   96  104
+112  116  120  124  128  136
+144  <span class="a">160  176</span>  192  224  256</code></pre>
+<p>It’s still 160 and 176. But count from zero and they’re now samples <strong>13 and 14</strong>. The top four bits still say 10. Follow that address and you’ll fetch the colours at 128 and 136.</p>
+<p>The simplest fix is to walk along the positions until the next one exceeds the input. Then work out the local fraction.</p>
+<pre><code>let i = 0
+while (points[i + 1] &lt;= x) i++
+const gap = points[i + 1] - points[i]
+const fraction = (x - points[i]) / gap</code></pre>
+<p>That’s 14 comparisons for 173. A binary search gets there in four probes on this grid. Try 120, then 144, then 176, then 160. Each answer tells you where to look next. You can also store reciprocal widths and multiply instead of dividing.</p>
+<p>For a few lookups I’d happily use that. For every axis of every pixel I wanted a different bargain. <strong>Do the searching once, when I build the table.</strong></p>
+<p>For an 8-bit input I could simply store an answer for every value. At four bytes each, that’s 1 KiB per axis. At 16 bits it becomes 256 KiB. Could a much smaller table still give me a fixed sequence of operations?</p>
+<h2>My first attempt got stuck at the neighbour</h2>
+<p>I started with 17 points and gave each coarse position room for up to four subdivisions. I packed a split count beside its offset. Inside a split block, finding the next sample was easy. Then I tried the last little interval.</p>
+<pre><code>coarse       160                 176
+split        160  164  168  <span class="a">172</span>  <span class="b">176</span>
+                             ↑
+                            173</code></pre>
+<p>In this layout 173 lands in the fourth subdivision. Its lower sample is in the current block. Its upper sample belongs to the next block. My layout needed a boundary check or another lookup to find that neighbour. I also had to turn 13/16 of the coarse interval into 1/4 of the little one.</p>
+<h2>What if I started with all the points?</h2>
+<p>Instead of telling the decoder where I’d put extra points, I gave it 64 fixed slots between 65 possible positions. I could then remove points. Whenever several slots belonged to one interval, I wrote the same offset into all of them. I stored the surviving samples back to back.</p>
+<p>Now 173 always looks in slot 43, whether that slot stands alone or shares an interval with its neighbours. The next sample is always one stride away. There’s no last-subdivision case left to handle.</p>
 <h2>What do I actually have to store?</h2>
-<p>On this grid, 173 falls between 160 and 176. Those positions are <strong>16 codes apart</strong>, yet their colours sit in memory at <strong>samples 13 and 14</strong>. That difference between the two kinds of distance is the first saving.</p>
-<p>The memory step is fixed for the whole axis. It’s called the <strong>stride</strong>, and here it’s one sample. Store the first offset and add the stride to get the second.</p>
-<p>That leaves the gap and the fraction. If I make each gap a power of two and align it to its own width, something lovely happens. <strong>The pixel is already carrying part of the answer.</strong> Its low bits tell me how far it is from the start of the gap. I just need to know how many bits to keep.</p>
+<p>Back on the explorer’s opening grid, I need three answers.</p>
+<ol>
+<li><strong>Where are the colours in memory?</strong> Store the lower offset. Add the fixed stride for this axis to reach the upper sample. Here the stride is one.</li>
+<li><strong>How far apart are they on the input scale?</strong> Samples 13 and 14 sit side by side in memory but are 16 codes apart. Three bits tell me that gap spans four slots.</li>
+<li><strong>How far through the gap is 173?</strong> This is the bit I love. <strong>The pixel is already carrying part of the answer.</strong> With power-of-two gaps aligned to their own widths, I only need to know how many low bits to keep.</li>
+</ol>
 <pre><code>One 32-bit word per virtual slot
 <span class="a">29 bits · lower offset</span>   <span class="b">3 bits · span</span>
 <span class="a">00000000000000000000000001101</span> <span class="b">011</span></code></pre>
@@ -41,8 +69,8 @@ article strong{font-size:inherit;color:var(--fg)}
 const a = word &gt;&gt;&gt; 3, b = a + stride
 const mask = ((word &amp; 7) &lt;&lt; 2) | 3
 const w = (x &amp; mask) &lt;&lt; (Math.clz32(mask) - 24)</code></pre>
-<h2>1. Start at the other end</h2>
-<p>I first thought about adding extra points to a small grid. That made finding the right interval harder. Reverse it. Start with 65 positions, four codes apart, from 0 to 256. Keep the positions you need. The input byte can address all 64 slots even when their boundaries have disappeared.</p>
+<h2>1. Find the virtual slot</h2>
+<p>Shift 173 right by two bits. That discards the position inside a four-code slot and leaves slot 43. Here’s how the original grid groups those slots.</p>
 <pre><code>code      160   164   168   172   176
 virtual    ●─────●─────●─────●─────●
 slot          40    41    42    <span class="a">43</span>
@@ -86,6 +114,9 @@ w     = (173 &amp; 15) &lt;&lt; (6 − 2) = 208</code></pre>
 <p><strong>White needs a convention.</strong> A byte runs from 0 through 255. Our last sample at 256 is a guard. On a four-code interval the input 255 lands three quarters of the way between 252 and 256. If you need an exact endpoint, define the mapping explicitly.</p>
 <h2>Why the simpler path won</h2>
 <p>In jsColorEngine my target was pixels per second. My existing uniform WASM loop could calculate an address immediately. The dynamic version had to read one table before it could address the next. Even with a tiny table that dependency can cost more than the arithmetic it saves. The uniform path won in my experiments. The separate JS benchmark here lets you compare addressing costs on your own machine.</p>
+<p>The fixed sequence applies to locating an interval and scaling its weight. The pixel loop still runs, and the 3D example compares weights to choose a tetrahedron. Fixed work also leaves room for cache misses.</p>
+<details><summary>How does this relate to ICC profiles?</summary>
+<p><a href="https://archive.color.org/specification/ICC.1-2022-05.pdf#page=72">ICC v4</a> allows different grid counts on different axes of a lutAToB table. <a href="https://archive.color.org/specification/ICC.2-2023.pdf#page=147">iccMAX</a> describes sampled curve segments with equal spacing inside each segment. Those are ways to describe a transform. This experiment asks how cheaply an engine can locate samples while evaluating one.</p></details>
 <h2>Where would you try it?</h2>
 <ul>
 <li><strong>Microcontrollers.</strong> Fit a sensor calibration curve into a fixed flash budget. Compare maximum error, bytes and cycles against a uniform table and a short search.</li>
