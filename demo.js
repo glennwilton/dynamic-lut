@@ -162,10 +162,11 @@ grid();
 
 // Back from the walkthrough can restore native controls after scripts run.
 // Keep the diagram and edited grid in step with those controls.
-window.addEventListener('pagehide',()=>{
+function saveView(){
   history.replaceState({spans:axis.spans,colours,x:byte(),grid:$('#preset').value,
     packing:$('#packing').value,channel:$('#channel').selectedIndex},'');
-});
+}
+document.querySelectorAll('a[href="walkthrough.html"]').forEach(a=>a.addEventListener('click',saveView));
 window.addEventListener('pageshow',()=>{
   const state=history.state;
   if(!state?.spans) return;
