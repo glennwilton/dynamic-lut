@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>173, bit by bit · Dynamic LUT</title>
+<link rel="stylesheet" href="style.css">
+<style>
+article{max-width:740px;margin:46px auto}
+article h2{font-size:24px;letter-spacing:-.04em}
+article h1{margin:12px 0 24px}
+article pre{overflow:auto;background:var(--panel);padding:18px;border:1px solid var(--line);border-radius:12px}
+article pre code{font-size:clamp(12px,2vw,16px)}
+article .mono{color:var(--a);text-transform:uppercase;letter-spacing:2px}
+article li{margin-bottom:12px;color:#c1c7d4}
+article strong{font-size:inherit;color:var(--fg)}
+</style></head>
+<body>
+<header><div class="wrap bar"><a class="brand" href="index.html">← Dynamic LUT</a>
+<nav><a href="index.html#bits">Bit explorer</a><a href="index.html#cube">Rolling cube</a><a href="index.html#notes">Field notes</a></nav>
+<a class="source" href="https://github.com/glennwilton/dynamic-lut">GitHub ↗</a></div></header>
+<main class="wrap"><article class="prose">
+<div class="mono">A worked example / 8-bit input</div>
+<h1>Where does 173 land?</h1>
+<p>Imagine a row of paint swatches. Some are close together, others far apart. I want the colour at 173. Which two swatches do I need, and how much of each? Now ask that question a million times.</p>
+<p>Here’s the whole address calculation for one axis. A stride is the distance in memory between consecutive samples on that axis. In the colour strip it’s one.</p>
+<pre><code>const word = table[x &gt;&gt;&gt; 2]
+const a = word &gt;&gt;&gt; 3, b = a + stride
+const mask = ((word &amp; 7) &lt;&lt; 2) | 3
+const w = (x &amp; mask) &lt;&lt; (Math.clz32(mask) - 24)</code></pre>
+<h2>1. Start at the other end</h2>
+<p>I first thought about adding extra points to a small grid. That made finding the right interval harder. Reverse it. Start with 65 positions, four codes apart, from 0 to 256. Keep the positions you need. The input byte can address all 64 slots even when their boundaries have disappeared.</p>
+<pre><code>code      160   164   168   172   176
+virtual    ●─────●─────●─────●─────●
+slot          40    41    42    <span class="a">43</span>
+physical   ●───────────────────────●
+sample    13                  ↑   14
+                             173</code></pre>
+<p>In the initial demo grid the four slots above all belong to the same physical interval. The samples live at 160 and 176. I pay once, at build time, to write the same word into slots 40 through 43.</p>
+<h2>2. Pack the answer before the pixel arrives</h2>
+<p>The lower sample is number 13. The interval spans four slots. Reserve three low bits for the span minus one. Put the offset above it.</p>
+<pre><code>13 &lt;&lt; 3          <span class="a">01101</span>000     104
+4 − 1            00000<span class="b">011</span>       3
+combined         <span class="a">01101</span><span class="b">011</span>     107</code></pre>
+<p>The actual table holds a 32-bit word. The leading zeros were omitted above. In three dimensions we can store the sample number multiplied by its stride, so the runtime can add the three contributions directly.</p>
+<h2>3. Spend two bits twice</h2>
+<pre><code>173               10101101
+top six           <span class="a">101011</span>··   slot 43
+bottom four       ····<span class="b">1101</span>   remainder 13
+                      ^^     shared</code></pre>
+<p>Look in slot 43 and get 107. Discard the three control bits and recover 13. The next swatch is 14. The bottom two input bits alone would give a remainder of 1, which tells us where we are inside slot 43. We also need to know which of the four slots we landed in.</p>
+<p>That’s what I love about 011. Append two ones for the four codes in every virtual slot. Now 01111 is a mask for all 16 positions in the physical interval. Apply it to the original input and out comes the full remainder. The fact that both the sample index and remainder happen to be 13 here is a coincidence. Move to 174 and only the remainder changes.</p>
+<h2>4. Turn division into a shift</h2>
+<p>All intervals have widths of 4, 8, 16 or 32. They divide 256 exactly. That lets us express every fraction with the same denominator.</p>
+<pre><code>13 / 16  =  208 / 256  =  81.25%
+<span class="b">1101</span> &lt;&lt; 4  →  <span class="b">1101</span>0000</code></pre>
+<p>Count the ones in 011 and subtract that count from six. In WebAssembly that’s a population count and a subtraction. In JavaScript, count the leading zeros of the completed 32-bit mask instead. There are 28. Subtract 24 and you have four places to shift. Neither form needs a search.</p>
+<h2>5. Mix the colours</h2>
+<p>The green channels of the two initial swatches are 150 and 113. Start at 150 and travel 208/256 of the way towards 113.</p>
+<pre><code>delta     113 − 150 = −37
+product   −37 × 208 = −7696
+rounded   (−7696 + 128) &gt;&gt; 8 = −30
+green     150 − 30 = 120</code></pre>
+<p>The signed right shift matters when a channel falls. Adding half a unit before the shift rounds to nearest, with exact ties going towards positive infinity. Repeat for red and blue and you get <strong style="color:#fa785e">#FA785E</strong>.</p>
+<h2>6. Count the bits again</h2>
+<p>How large can the lower index be? There are 65 points in the finest grid, but the final point can only ever be the upper neighbour. The largest lower index is 63. Six bits. That leaves two bits in a byte.</p>
+<pre><code>entry = <span class="a">001101</span><span class="b">10</span>   index 13, exponent 2
+mask  = (4 &lt;&lt; 2) − 1 = 15
+w     = (173 &amp; 15) &lt;&lt; (6 − 2) = 208</code></pre>
+<p>The two-bit variant stores the exponent directly. That drops the table to 64 bytes, but you have to apply the stride separately in a multidimensional grid. <a href="index.html#bits">Switch layouts in the explorer</a> and compare the words.</p>
+<h2>Two ways to get it wrong</h2>
+<p><strong>A power-of-two gap alone isn’t enough.</strong> Start a 16-code interval at 4. For input 5, the mask gives 5 when you wanted 1. Intervals need to be aligned to their own widths. Halving an aligned parent preserves this property.</p>
+<p><strong>White needs a convention.</strong> A byte runs from 0 through 255. Our last sample at 256 is a guard. On a four-code interval the input 255 lands three quarters of the way between 252 and 256. If you need an exact endpoint, define the mapping explicitly.</p>
+<h2>Why the simpler path won</h2>
+<p>In jsColorEngine my target was pixels per second. My existing uniform WASM loop could calculate an address immediately. The dynamic version had to read one table before it could address the next. Even with a tiny table that dependency can cost more than the arithmetic it saves. The uniform path won in my experiments. The separate JS benchmark here lets you compare addressing costs on your own machine.</p>
+<h2>Where would you try it?</h2>
+<ul>
+<li><strong>Microcontrollers.</strong> Fit a sensor calibration curve into a fixed flash budget. Compare maximum error, bytes and cycles against a uniform table and a short search.</li>
+<li><strong>FPGAs.</strong> Try one ROM stage for the address and one for the samples. Can you accept one input every clock? How much logic and memory does each encoding cost?</li>
+<li><strong>GPUs.</strong> Compare a shader against a hardware-filtered uniform texture. Try smooth ramps and uncorrelated inputs. Measure whether the dependent read matters.</li>
+<li><strong>Audio DSP.</strong> Spend extra samples near the knee of a waveshaper. Measure output error and spectral artefacts at equal storage.</li>
+</ul>
+<p>These are open questions. If you’ve used this idea, beaten it, found an earlier example or made it fail in an interesting way, <a href="https://github.com/glennwilton/dynamic-lut/issues/new">let me know on GitHub</a>. I’d love to see what you tried.</p>
+<p>Glenn Wilton</p>
+<a href="index.html">← Back to the explorer</a></article></main></body></html>

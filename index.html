@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111419">
+<title>Dynamic LUT · A bit-by-bit colour experiment</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="lut.js"></script><script defer src="compact.js"></script><script defer src="demo.js"></script>
+<script defer src="cube.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<a class="brand" href="#bits"><svg width="33" height="32" viewBox="0 0 33 32" aria-hidden="true"><path fill="#73e2ce" d="M0 4h8v24H0zM11 4h6v24h-6z"/><path fill="#ffb46d" d="M20 4h4v24h-4zM27 4h2v24h-2zM31 4h2v24h-2z"/></svg>Dynamic LUT</a>
+<nav><a href="#bits">Bit explorer</a><a href="#cube">Rolling cube</a><a href="#notes">Field notes</a></nav>
+<a class="source" href="https://github.com/glennwilton/dynamic-lut">GitHub ↗</a>
+</div></header>
+<main class="wrap">
+<section id="bits">
+<div class="intro"><div><h1>Follow the bits</h1>
+<p>Drag a byte through a non-uniform colour table. Watch the same eight bits find two samples and decide how to mix them.</p></div>
+<div class="actions"><button id="play">▶ &nbsp; Play</button><button id="replay">↻ &nbsp; Replay</button></div></div>
+<div class="panel rail">
+<div class="row"><div class="row"><label for="x">Input byte</label><output id="decimal" for="x"></output></div>
+<div class="row"><label for="preset">Grid</label><select id="preset"><option value="dynamic">Dynamic</option><option value="8">9 points</option><option value="4">17 points</option><option value="2">33 points</option><option value="1">65 points</option><option value="custom" disabled>Custom</option></select>
+<button id="split">Split</button><button id="merge">Merge</button></div></div>
+<div id="track"><div id="spectrum"></div><div id="marks"></div><div id="bracket"></div>
+<input id="x" type="range" min="0" max="255" value="173" aria-describedby="hint"></div>
+<div class="row detail"><span>0</span><span id="hint">Split the selected interval or merge equal neighbours.</span><span>255</span></div>
+</div>
+<div class="work">
+<div class="panel flow">
+<div class="row"><h2><b>01</b> Decode the byte</h2><select id="packing" aria-label="Table entry encoding"><option value="32">32-bit · mask</option><option value="8">8-bit · shift</option></select></div>
+<svg id="diagram" viewBox="0 0 600 290" role="img" aria-label="Input bits descend to the six-bit address and the variable-width remainder"></svg>
+<div class="equations">
+<div><strong class="a">Sample address</strong><code id="address"></code><code id="offset"></code></div>
+<div><strong class="b">Fractional weight</strong><code id="mask"></code><code id="weight"></code></div>
+</div>
+<details open><summary id="packedLabel"></summary><div id="word" class="mono"></div><p id="explain"></p><a href="walkthrough.html">Step through the maths →</a></details>
+</div>
+<div class="panel blend">
+<div class="row"><h2><b>02</b> Mix the samples</h2><span class="mono" id="count"></span></div>
+<div class="swatches"><label id="left"><input type="color" aria-label="Edit lower sample"><span></span></label><label id="right"><input type="color" aria-label="Edit upper sample"><span></span></label></div>
+<div class="row mono" id="ratio"></div><div class="meter"><div></div></div>
+<div id="result"><small>OUTPUT</small><strong></strong><span></span></div>
+<div class="row"><label for="channel">Channel maths</label><select id="channel"><option>Red</option><option>Green</option><option>Blue</option></select></div>
+<code id="math"></code><p id="division"></p>
+<div id="scale" class="mono"></div><p class="detail">8-bit weight · zeros added by the shift</p>
+</div></div>
+</section>
+<section id="cube" hidden>
+<div class="intro"><div><h1>Roll the grey axis</h1><p>Stack blue planes, then slide each one by its height. The diagonal line of neutral greys becomes a single column.</p></div></div>
+<div class="work"><div class="panel"><canvas id="space" aria-label="Rotatable RGB lattice with the neutral axis highlighted"></canvas><div class="row detail"><span>Drag to rotate</span><span>9 × 9 × 9 preview</span></div></div>
+<div class="panel prose"><h2>Slide each plane</h2><input type="range" id="shear" min="0" max="100" value="0" aria-label="Shear percentage"><div class="row"><span>Original</span><output id="pct"></output><span>Rolled</span></div><p><button id="roll">▶ Animate shear</button></p>
+<h3>At full shear</h3><code>u = (r − b + 32) &amp; 63<br>v = (g − b + 32) &amp; 63<br>w = b</code>
+<p>Every grey lands at (32, 32, b). Now narrow intervals around the centre could concentrate samples along the whole grey line.</p>
+<h3>The catch</h3><p>The mask wraps the edges. Red near zero and red near maximum can become neighbours. A useful interpolator would have to keep those seams apart. This is a geometry sketch only.</p>
+</div></div>
+</section>
+<section id="notes" class="prose" hidden>
+<h1>The optimisation I didn’t ship</h1>
+<p>While building <a href="https://github.com/glennwilton/jsColorEngine">jsColorEngine</a>, I wanted extra samples where a colour transform bends sharply. Adding points to an existing grid made every lookup harder. Then I tried starting with the finest grid and taking points away.</p>
+<h2>64 virtual slots, one small table</h2>
+<p>Each slot covers four input codes. Join two, four or eight aligned slots and give them the same entry. The high 29 bits hold the lower sample’s offset. The last three bits are the span minus one. For a four-slot span that’s 011. Append two ones and you get 01111, exactly the mask for an interval 16 codes wide.</p>
+<p>A detail worth checking with pencil and paper. An interval 16 codes wide must start at a multiple of 16. Otherwise masking alone measures distance from the wrong origin. The editor only permits aligned merges.</p>
+<h2>Where did the division go?</h2>
+<p>At input 173 in [160, 176), the remainder is 13. The weight is 13/16. Shift 13 left four places to express it as 208/256. After multiplying the channel difference, a right shift by eight divides by 256. Adding 128 first rounds to the nearest code.</p>
+<p>The demo uses a half-open domain [0, 256). Code 255 is the last input. The sample at 256 is a guard point. It is available to the interpolator but you cannot feed 256 into a byte.</p>
+<h2>Why leave it on the bench?</h2>
+<p>The table is only 256 bytes per axis. Even so, the processor needs the result of that lookup before it knows which samples to load. My uniform kernel was already fast. The accuracy gains depended on where I spent the extra samples. I kept the uniform path and saved this experiment because I loved how the bits fit together.</p>
+<h2>Try the two encodings</h2>
+<p><a href="walkthrough.html">Walk through the algorithm, one operation at a time →</a></p>
+<p>The packed offset version uses three bits for the mask extension. The compact version uses two bits for the shift. Switch between them at the top of the decoder and watch the table entry change while the colour stays the same.</p>
+<p><a href="https://github.com/glennwilton/dynamic-lut#reproduce-the-experiments">Experiments and source ↗</a> &nbsp; <a href="https://github.com/glennwilton/dynamic-lut#related-work">Related work ↗</a></p>
+</section>
+<footer>Glenn Wilton &nbsp; / &nbsp; MIT &nbsp; · &nbsp; <a href="https://github.com/glennwilton/jsColorEngine">From jsColorEngine ↗</a></footer>
+</main></body></html>
