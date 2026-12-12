@@ -159,3 +159,23 @@ for(const [id,key] of [['left','low'],['right','high']]){
   };
 }
 grid();
+
+// Back from the walkthrough can restore native controls after scripts run.
+// Keep the diagram and edited grid in step with those controls.
+window.addEventListener('pagehide',()=>{
+  history.replaceState({spans:axis.spans,colours,x:byte(),grid:$('#preset').value,
+    packing:$('#packing').value,channel:$('#channel').selectedIndex},'');
+});
+window.addEventListener('pageshow',()=>{
+  const state=history.state;
+  if(!state?.spans) return;
+  requestAnimationFrame(()=>{
+    axis=compile(state.spans);
+    colours=state.colours;
+    $('#x').value=state.x;
+    $('#preset').value=state.grid;
+    $('#packing').value=state.packing;
+    $('#channel').selectedIndex=state.channel;
+    updateRail();
+  });
+});
